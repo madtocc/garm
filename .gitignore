@@ -1,0 +1,8 @@
+# Compozy local state (workspace marker + orchestrator work log)
+.compozy/
+# Local secrets and generated state
+.env
+*.env.local
+garm/data/
+garm/*.db
+runner/.runner-token
