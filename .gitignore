@@ -3,6 +3,12 @@
 # Local secrets and generated state
 .env
 *.env.local
+secrets/
+garm/config.toml
+garm/garm-provider-docker.toml
 garm/data/
 garm/*.db
+*.db
+*.pem
+*.key
 runner/.runner-token

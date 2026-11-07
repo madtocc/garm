@@ -1,0 +1,66 @@
+# garm-provider-docker v0.2.8 configuration. scripts/init.sh copies this to
+# garm-provider-docker.toml and replaces the __*_IMAGE__ placeholders with
+# digest-pinned references (re-run with --repin to refresh them).
+# Reference: https://github.com/TzuH-Hsu/garm-provider-docker/blob/v0.2.8/docs/config-reference.md
+
+# The host daemon, mounted into the GARM container by docker-compose.yml.
+docker_host = "unix:///var/run/docker.sock"
+
+# Ubuntu 24.04 runner image (what `ubuntu-latest` meant until 2026-10-19).
+# Must be digest-pinned: name@sha256:<64 hex>. Pinned from the tag that matches
+# the provider version. Resolved tag: __RUNNER_IMAGE_TAG__
+runner_image = "__RUNNER_IMAGE__"
+
+# Default DinD mode for scale sets that do not say otherwise. Kept at "none";
+# the scale set created by scripts/bootstrap.sh opts in through its
+# extra_specs ({"dind_mode":"privileged-sidecar"}), so a scale set without
+# Docker (docs/security.md) is one `garm-cli scaleset add` away.
+dind_mode = "none"
+
+# Operator ceiling: the only DinD modes any scale set may select. Defaults to
+# ["none"] (fail-closed). privileged-sidecar runs the per-job dockerd with
+# Privileged=true; a malicious job can pivot from it to the host. Private,
+# trusted repositories only (docs/security.md).
+allowed_dind_modes = ["none", "privileged-sidecar"]
+
+# Per-job dockerd sidecar image, digest-pinned. Resolved tag: __DIND_IMAGE_TAG__
+dind_image = "__DIND_IMAGE__"
+
+# The sidecar daemon's storage driver. overlay2 works on Docker Desktop and on
+# an ext4/xfs VPS; "vfs" is the slow fallback for exotic host filesystems.
+storage_driver = "overlay2"
+
+[resources]
+  # Hard memory caps for the runner and sidecar containers (also the ceiling a
+  # scale set's extra_specs may request). Unset means unlimited; max_runners
+  # in .env is the real concurrency cap. Uncomment to cap, e.g. on a shared VPS:
+  # runner_memory = "4GiB"
+  # dind_memory = "2GiB"
+
+[network]
+  # Every job gets its own bridge network; runners need egress to GitHub.
+  internal = false
+
+[cache]
+  # Persistent toolcache (setup-node, setup-java, ...) and pnpm store volumes,
+  # keyed per repository. Also provides the externals volume that `container:`
+  # jobs need for JavaScript actions.
+  enabled = true
+  generation = "1"
+  pnpm_major = "9"
+  # Org-level scale sets get NO cache unless this is true, because GARM reports
+  # the org URL, not the repository, as the cache key. The org's repositories
+  # are all private and trusted, so one shared toolcache/pnpm store is fine.
+  # Flip to false if a less trusted repository is ever added (docs/security.md).
+  allow_org_shared = true
+  stale_cache_eviction_days = 30
+  diagnostic_log_retention_days = 7
+
+[extra_specs]
+  # Env var names a scale set's extra_specs.extra_env may set. Empty = none.
+  allowed_env = []
+
+[status_report]
+  # The provider reports the runner `installing`, then `idle` once it logs
+  # "Listening for Jobs". GARM v0.2.1 scale sets need this to start jobs.
+  timeout_seconds = 90

@@ -1,0 +1,50 @@
+# Self-hosted GitHub Actions runners: GARM + garm-provider-docker in one container.
+#
+#   scripts/init.sh        # once: write config files, secrets, pinned image digests
+#   docker compose up -d --build
+#   scripts/bootstrap.sh   # once: admin user, controller URLs, GitHub credentials, scale set
+#
+# GARM long-polls GitHub (scale sets), so no inbound port is needed. The API /
+# web UI is published on loopback only; see docs/vps.md for safe remote access.
+name: garm
+
+services:
+  garm:
+    build:
+      context: ./garm
+    image: pellar/garm-docker:v0.2.1-provider-v0.2.8
+    container_name: garm
+    # Required by the provider: its runner-status watcher is a detached process
+    # that PID 1 must reap. GARM's own binary does not, docker-init does.
+    init: true
+    restart: unless-stopped
+    environment:
+      # GARM_BIND_ADDR comes from .env; the container itself always binds 0.0.0.0
+      # and the host-side publish below decides who can reach it.
+      - GARM_PROVIDER_DOCKER_LOG_LEVEL=${GARM_PROVIDER_LOG_LEVEL:-info}
+    volumes:
+      # Root-equivalent access to the host Docker daemon. The provider needs it
+      # to create per-job networks, runner containers and DinD sidecars. It is
+      # never passed on to a runner or sidecar (see docs/security.md).
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./garm/config.toml:/etc/garm/config.toml:ro
+      - ./garm/garm-provider-docker.toml:/etc/garm/garm-provider-docker.toml:ro
+      # SQLite DB (credentials are encrypted at rest with the DB passphrase).
+      - garm-db:/var/lib/garm
+      # garm-cli profile: controller URL + admin JWT, written by `garm-cli init`.
+      - garm-cli:/root/.local/share/garm-cli
+    ports:
+      # Loopback only by default. Never publish 9997 on a public interface
+      # without TLS in front of it (docs/vps.md).
+      - "${GARM_BIND_ADDR:-127.0.0.1}:9997:9997"
+    healthcheck:
+      # busybox wget. /ui/ is served without auth once GARM is listening.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9997/ui/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+volumes:
+  garm-db:
+  garm-cli:

@@ -1,0 +1,53 @@
+# GARM v0.2.1 configuration. scripts/init.sh copies this to config.toml and
+# replaces the two __PLACEHOLDER__ secrets. config.toml is gitignored.
+#
+# Since GARM v0.1.5 the GitHub credentials, controller URLs (metadata, callback,
+# webhook) and endpoints live in the database and are managed with garm-cli
+# (scripts/bootstrap.sh), not here.
+# Reference: https://github.com/cloudbase/garm/blob/v0.2.1/doc/configuration.md
+
+[default]
+# Scale sets long-poll GitHub; GARM never needs to install webhooks.
+enable_webhook_management = false
+
+[logging]
+# Lets `scripts/garm-cli debug-log` stream the live log.
+enable_log_streamer = true
+log_format = "text"
+log_level = "info"
+log_source = false
+
+[metrics]
+enable = false
+
+[jwt_auth]
+# Signs admin API tokens. Changing it invalidates every garm-cli login.
+secret = "__JWT_SECRET__"
+# Minimum 24h. One year keeps scripts/garm-cli working without re-login.
+time_to_live = "8760h"
+
+[apiserver]
+  # Bind inside the container; docker-compose.yml publishes it on loopback only.
+  bind = "0.0.0.0"
+  port = 9997
+  use_tls = false
+  [apiserver.webui]
+    enable = true
+
+[database]
+  backend = "sqlite3"
+  # Exactly 32 characters. Encrypts tokens and private keys at rest (AES-256).
+  passphrase = "__DB_PASSPHRASE__"
+  [database.sqlite3]
+    db_file = "/var/lib/garm/garm.db"
+
+[[provider]]
+  name = "docker"
+  provider_type = "external"
+  description = "garm-provider-docker: runner containers on this host's Docker daemon"
+  [provider.external]
+    provider_executable = "/opt/garm/providers.d/garm-provider-docker"
+    config_file = "/etc/garm/garm-provider-docker.toml"
+    # v0.1.0 on GARM <= v0.2.1: GARM's v0.1.1 ListInstances wrapper reports
+    # every successful list as an error (cloudbase/garm#878, unreleased).
+    interface_version = "v0.1.0"
