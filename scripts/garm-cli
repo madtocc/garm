@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Run garm-cli inside the garm container (there are no macOS builds of it).
+#   scripts/garm-cli controller show
+#   scripts/garm-cli runner list --format json | jq .
+set -euo pipefail
+# shellcheck source=lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+garm_cli "$@"
