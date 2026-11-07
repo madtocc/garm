@@ -24,6 +24,16 @@ sudo usermod -aG docker "$USER"   # log out and back in afterwards
 docker info --format '{{.ServerVersion}} {{.Architecture}} cgroup={{.CgroupVersion}}'
 ```
 
+`cgroup=2` is **required**. The GitHub runner refuses `container:` and
+`services:` jobs when it finds itself inside a cgroup v1 container
+(`/proc/1/cgroup` contains `:/docker/`), with the error `Container feature is
+not supported when runner is already running inside container.`; on a cgroup v2
+host `/proc/1/cgroup` reads `0::/...` and the check passes. Ubuntu 24.04,
+Debian 12 and newer, and current Docker Desktop are cgroup v2. If `docker info`
+says `cgroup=1`, boot with `systemd.unified_cgroup_hierarchy=1` on the kernel
+command line (`GRUB_CMDLINE_LINUX` in `/etc/default/grub`, then `update-grub`
+and reboot), or pick a newer distribution.
+
 Do **not** configure the daemon to listen on TCP (`-H tcp://` or a `hosts`
 entry in `daemon.json`). The provider's isolation model assumes the socket is
 local only (see [security.md](security.md)).

@@ -6,7 +6,10 @@
 # The host daemon, mounted into the GARM container by docker-compose.yml.
 docker_host = "unix:///var/run/docker.sock"
 
-# Ubuntu 24.04 runner image (what `ubuntu-latest` meant until 2026-10-19).
+# Ubuntu 24.04 runner image. GitHub moves `ubuntu-latest` to 26.04 in a rollout
+# from 2026-10-19 to 2026-11-19 (github.blog changelog 2026-09-17); 24.04 stays
+# the default here for parity with what the org's workflows ran on so far. For
+# 26.04: RUNNER_IMAGE_SOURCE=ghcr.io/tzuh-hsu/garm-runner-resolute:v0.2.8 scripts/init.sh --repin
 # Must be digest-pinned: name@sha256:<64 hex>. Pinned from the tag that matches
 # the provider version. Resolved tag: __RUNNER_IMAGE_TAG__
 runner_image = "__RUNNER_IMAGE__"

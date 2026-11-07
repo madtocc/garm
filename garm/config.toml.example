@@ -51,3 +51,6 @@ time_to_live = "8760h"
     # v0.1.0 on GARM <= v0.2.1: GARM's v0.1.1 ListInstances wrapper reports
     # every successful list as an error (cloudbase/garm#878, unreleased).
     interface_version = "v0.1.0"
+    # GARM forwards only the listed host env vars to the provider; this one
+    # carries the provider log level set in .env (GARM_PROVIDER_LOG_LEVEL).
+    environment_variables = ["GARM_PROVIDER_DOCKER_LOG_LEVEL"]

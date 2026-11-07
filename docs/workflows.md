@@ -34,11 +34,17 @@ editing every workflow, read the target from an Actions variable:
 
 Set `CI_RUNNER=pellar-linux` under **Settings > Secrets and variables >
 Actions > Variables** (repository or organisation level). Unset, the job stays
-on `ubuntu-latest`. **Verify on the first live run**: GitHub documents
-expressions in `runs-on`, but the `||` fallback against an unset variable is
-the part to confirm. If the job is rejected with a `runs-on` error, use the
-plain name. [`examples/smoke-test.yml`](../examples/smoke-test.yml) uses this
-form.
+on `ubuntu-latest`. GitHub's documentation lists "a single variable containing
+a string" as a valid `runs-on` form
+([Choosing the runner for a job](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job)),
+so `runs-on: ${{ vars.CI_RUNNER }}` is documented; only the `|| 'ubuntu-latest'`
+fallback against an *unset* variable is the part to **confirm on the first live
+run**. If the job is rejected with a `runs-on` error, use the plain name.
+[`examples/smoke-test.yml`](../examples/smoke-test.yml) uses this form.
+
+Scale-set runners carry only their scale-set name as a label. They do not have
+`self-hosted`, `linux` or `arm64`, so the array form `runs-on: [self-hosted,
+linux]` never matches them; use the name.
 
 ## The three job patterns in this org
 
@@ -66,8 +72,13 @@ sidecar's image store is empty at job start; the first build after a change is
 not faster than on GitHub, but the cache keeps rebuilds cheap.
 
 Note the host architecture: on the laptop the runner is **arm64**, so an image
-built there is `linux/arm64`. Add `platforms: linux/amd64` (QEMU emulation via
-`docker/setup-qemu-action@v3`, slow) or run those jobs on the amd64 VPS.
+built there is `linux/arm64`. Run those jobs on the amd64 VPS, or accept
+emulation (`docker/setup-qemu-action@v3` plus `platforms: linux/amd64`) for a
+build. Do not *run* amd64 images in jobs on Apple silicon: emulation is slow and
+iptables fails inside emulated amd64 containers
+([docker/for-mac#1302](https://github.com/docker/for-mac/issues/1302)), which
+breaks Docker-in-Docker style tooling. Pull arm64 images for `services:`,
+`container:` and `docker run` steps.
 
 ### 2. Postgres as a `services:` container
 
@@ -108,9 +119,9 @@ with the sidecar.
 
 | Area                        | Hosted `ubuntu-latest`             | `pellar-linux`                                                            |
 |-----------------------------|------------------------------------|---------------------------------------------------------------------------|
-| OS                          | Ubuntu 24.04 (26.04 from 2026-10-19) | Ubuntu 24.04 (`garm-runner-noble`)                                      |
+| OS                          | Ubuntu 24.04, moving to 26.04 in a rollout from 2026-10-19 to 2026-11-19 ([changelog](https://github.blog/changelog/2026-09-17-ubuntu-26-generally-available-and-latest-migration)) | Ubuntu 24.04 (`garm-runner-noble`); 26.04 via `garm-runner-resolute`, see README "Versions" |
 | Architecture                | x86_64                             | arm64 on the laptop, x86_64 on the VPS                                    |
-| Preinstalled toolchains     | Hundreds (Java, Go, Python, ...)   | git, gh, jq, Docker CLI + Compose, Node 18, pnpm 9, AWS CLI, build tools   |
+| Preinstalled toolchains     | Hundreds (Java, Go, Python, ...)   | git, gh, jq, Docker CLI + Compose, Node 18 (22 on resolute), pnpm 9, AWS CLI, build tools |
 | Languages                   | preinstalled                       | from `setup-*` actions; downloads are cached per repository in a toolcache  |
 | Node for actions            | bundled with the runner            | bundled with the runner                                                   |
 | Docker                      | host daemon                        | per-job privileged DinD sidecar, empty image store at start               |

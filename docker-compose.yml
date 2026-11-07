@@ -19,8 +19,8 @@ services:
     init: true
     restart: unless-stopped
     environment:
-      # GARM_BIND_ADDR comes from .env; the container itself always binds 0.0.0.0
-      # and the host-side publish below decides who can reach it.
+      # Provider log level. GARM forwards it to the provider only because it is
+      # listed in [provider.external] environment_variables (garm/config.toml).
       - GARM_PROVIDER_DOCKER_LOG_LEVEL=${GARM_PROVIDER_LOG_LEVEL:-info}
     volumes:
       # Root-equivalent access to the host Docker daemon. The provider needs it

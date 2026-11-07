@@ -10,7 +10,13 @@ daemon, so the org's existing workflows (`docker/build-push-action`,
 `services:` containers, `sudo`) run unchanged. The alternatives were ruled out
 by the hosts we have: GARM with its Incus/LXD provider needs a Linux host,
 actions-runner-controller needs a Kubernetes cluster, and Fireactions needs
-KVM. This combination needs only a Docker daemon.
+KVM. This combination needs only a Docker daemon. The newer single-binary
+scalers for a Docker host (ysya/runscaler, and the `dockerscaleset` example in
+actions/scaleset, both built on GitHub's scale-set long-poll client) hand every
+job the host's Docker socket, which is root on the host and a view of every
+other container; this provider gives each job its own daemon in a sidecar, the
+same design as actions-runner-controller's `containerMode: dind`, without the
+Kubernetes cluster.
 
 ## How it works
 
@@ -136,6 +142,10 @@ All scripts are bash, run on macOS and Linux, need `docker` and `jq`.
   (`docker network ls --filter label=garm.docker/managed=true`, the provider's
   orphan sweep removes them within minutes, or `scripts/teardown.sh`), or
   widen `default-address-pools` in Docker's daemon settings.
+- **`Container feature is not supported when runner is already running inside
+  container.`** in a job log. The host runs cgroup v1; `container:` and
+  `services:` jobs need a cgroup v2 host (`docker info` must say
+  `cgroup=2`, see [docs/vps.md](docs/vps.md) step 1).
 - **Docker Desktop restarted or the laptop slept.** GARM comes back on its own
   (`restart: unless-stopped`); runners that were running are gone and their job
   fails on GitHub; the orphan sweep cleans the containers; GitHub re-queues
@@ -151,6 +161,7 @@ All scripts are bash, run on macOS and Linux, need `docker` and `jq`.
 | GARM                      | v0.2.1   | 2026-05-08  | tag in `garm/Dockerfile`                          |
 | garm-provider-docker      | v0.2.8   | 2026-11-03  | tag in `garm/Dockerfile` (binary copied from image) |
 | Runner image `garm-runner-noble` (Ubuntu 24.04) | v0.2.8 | 2026-11-03 | tag + index digest, written by `scripts/init.sh` |
+| Runner image `garm-runner-resolute` (Ubuntu 26.04), optional | v0.2.8 | 2026-11-03 | same, via `RUNNER_IMAGE_SOURCE` |
 | DinD sidecar `docker:dind` | 29.x    | rolling     | index digest, written by `scripts/init.sh`        |
 
 Notes on these versions, verified here on 2026-11-06 on Docker Desktop
@@ -160,6 +171,16 @@ Notes on these versions, verified here on 2026-11-06 on Docker Desktop
   v0.2.1 (a GARM bug in its v0.1.1 wrapper, fixed upstream but unreleased).
 - The GARM container must run with an init process (`init: true`), or every
   runner leaves a zombie status-watcher process.
+- GitHub is moving `ubuntu-latest` from Ubuntu 24.04 to 26.04 in a gradual
+  rollout between 2026-10-19 and 2026-11-19, and workflows that are not ready
+  can pin `ubuntu-24.04`
+  ([GitHub changelog, 2026-09-17](https://github.blog/changelog/2026-09-17-ubuntu-26-generally-available-and-latest-migration)).
+  The default here stays on the 24.04 image for parity with what the org's
+  workflows ran on so far. Switching to 26.04 is one line:
+  `RUNNER_IMAGE_SOURCE=ghcr.io/tzuh-hsu/garm-runner-resolute:v0.2.8 scripts/init.sh --repin && docker compose restart garm`.
+  Resolute ships Node 22 (noble: Node 18), GCC 15 and Python 3.14, and it is
+  the image the provider author's most recent live tests ran on (26.04 gated
+  with provider v0.2.5, 24.04 last gated with v0.2.3).
 - The provider's upstream end-to-end tests ran on amd64 Linux; arm64 and
   Docker Desktop were untested upstream. Here, the provider binary, config
   loading, `extra_specs` validation and the runner image (`sudo`, Docker CLI,
@@ -173,8 +194,8 @@ Notes on these versions, verified here on 2026-11-06 on Docker Desktop
   `docker compose up -d --build`.
 - Runner or DinD image: `scripts/init.sh --repin && docker compose restart garm`.
   Use `RUNNER_IMAGE_SOURCE=ghcr.io/tzuh-hsu/garm-runner-noble:vX.Y.Z` to pin a
-  specific runner image release, or `...garm-runner-resolute:...` for Ubuntu
-  26.04 once the org's workflows expect it.
+  specific runner image release, or `garm-runner-resolute` for Ubuntu 26.04
+  (see the Versions notes above).
 - Cache volumes survive upgrades; bump `[cache].generation` in
   `garm/garm-provider-docker.toml` to start them fresh.
 
