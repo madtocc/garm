@@ -46,7 +46,7 @@ or a PAT for the first scratch run ([docs/first-run.md](docs/first-run.md)).
 
 ```sh
 git clone <this repository> && cd ci-cd
-scripts/init.sh                      # config files, random secrets, pinned image digests
+scripts/init.sh                      # config files, random secrets, builds the runner image (~1 min)
 $EDITOR .env                         # GitHub App or PAT, org or repo
 docker compose up -d --build         # GARM + provider, healthy in ~15 s
 scripts/bootstrap.sh                 # admin user, controller URLs, credentials, scale set
@@ -111,7 +111,9 @@ subnet from Docker's address pool.
 
 | Script                  | Purpose                                                                                   |
 |-------------------------|-------------------------------------------------------------------------------------------|
-| `scripts/init.sh`       | Create `garm/config.toml`, `garm/garm-provider-docker.toml`, `.env`; pin digests. `--repin` refreshes the pins. |
+| `scripts/init.sh`       | Create `garm/config.toml`, `garm/garm-provider-docker.toml`, `.env`; build the runner image, pin the DinD digest. `--repin` redoes both. |
+| `scripts/build-runner-image.sh` | Build `garm-runner-noble:<runner version>` from `runner/Dockerfile` (latest actions/runner, or `--runner-version X.Y.Z`). |
+| `scripts/check-runner-version.sh` | Compare the built runner version with the latest release; non-zero when behind. Run weekly. |
 | `scripts/bootstrap.sh`  | Idempotent GARM setup from `.env`: admin, controller URLs, credentials, org/repo, scale set. |
 | `scripts/garm-cli`      | `garm-cli` inside the container (no macOS build exists). `scripts/garm-cli --help`.        |
 | `scripts/status.sh`     | Scale sets, runners, last instance events, provider-owned containers/networks/volumes.      |
@@ -129,6 +131,19 @@ All scripts are bash, run on macOS and Linux, need `docker` and `jq`.
   not arrive (`installing` for more than 90 s). GARM's bootstrap timeout
   (20 min) eventually reaps it; to remove it now:
   `scripts/garm-cli runner delete --force-remove-runner <name>`.
+- **Runner online and idle, job stays queued forever.** The runner version is
+  too old. GitHub stops dispatching jobs to self-hosted runners that are not
+  updated within 30 days of a newer release, while they still register and show
+  as online
+  ([changelog, 2026-06-12](https://github.blog/changelog/2026-06-12-github-actions-minimum-version-enforcement-timeline-for-self-hosted-runners/)).
+  `scripts/check-runner-version.sh` tells you; the fix is
+  `scripts/build-runner-image.sh && docker compose restart garm`. Seen live on
+  2026-11-07 with runner 2.336.0 from the provider's image.
+- **GARM logs `new job assigned` but creates no runner.** Seen once right after
+  re-enabling the scale set; GitHub re-assigned the job a few minutes later.
+  This is [cloudbase/garm#944](https://github.com/cloudbase/garm/issues/944)
+  (scale set sized from statistics that undercount assigned jobs), fixed on
+  GARM's main branch after v0.2.1 but not yet released. Re-run the job or wait.
 - **Job queued, no runner created.** `scripts/garm-cli scaleset list` shows
   the scale set enabled? `max-runners` reached? GARM logs mention
   `401`/`403`: the credentials lack *Self-hosted runners: Read & write* or the
@@ -160,12 +175,22 @@ All scripts are bash, run on macOS and Linux, need `docker` and `jq`.
 |---------------------------|----------|-------------|---------------------------------------------------|
 | GARM                      | v0.2.1   | 2026-05-08  | tag in `garm/Dockerfile`                          |
 | garm-provider-docker      | v0.2.8   | 2026-11-03  | tag in `garm/Dockerfile` (binary copied from image) |
-| Runner image `garm-runner-noble` (Ubuntu 24.04) | v0.2.8 | 2026-11-03 | tag + index digest, written by `scripts/init.sh` |
-| Runner image `garm-runner-resolute` (Ubuntu 26.04), optional | v0.2.8 | 2026-11-03 | same, via `RUNNER_IMAGE_SOURCE` |
+| Runner base image `garm-runner-noble` (Ubuntu 24.04) | v0.2.8 | 2026-11-03 | `FROM` in `runner/Dockerfile`, pinned by index digest at build time |
+| GitHub Actions runner inside it | 2.338.2 (latest at build) | 2026-10-26 | `scripts/build-runner-image.sh`: release tarball, SHA-256 from the release notes; image `garm-runner-noble:<version>` |
+| Runner base `garm-runner-resolute` (Ubuntu 26.04), optional | v0.2.8 | 2026-11-03 | same, via `RUNNER_IMAGE_SOURCE` |
 | DinD sidecar `docker:dind` | 29.x    | rolling     | index digest, written by `scripts/init.sh`        |
 
-Notes on these versions, verified here on 2026-11-06 on Docker Desktop
-28.0.4 / arm64:
+Notes on these versions, verified on Docker Desktop 28.0.4 / arm64 (offline
+on 2026-11-06, live against GitHub at repository level on 2026-11-07):
+
+- The runner image is **built locally**, not pulled: the provider's published
+  image ships the runner its upstream base was built with (2.336.0 as of
+  v0.2.8), and GitHub's minimum-version enforcement stopped dispatching jobs to
+  it. `runner/Dockerfile` takes the provider image and swaps in the pinned
+  actions/runner release; the resulting `garm-runner-noble:<version>` has no
+  registry digest, so `allow_unpinned_runner_image = true` is set for it (see
+  [docs/security.md](docs/security.md)). Check weekly with
+  `scripts/check-runner-version.sh`.
 
 - The provider must be registered with `interface_version = "v0.1.0"` on GARM
   v0.2.1 (a GARM bug in its v0.1.1 wrapper, fixed upstream but unreleased).
@@ -182,9 +207,10 @@ Notes on these versions, verified here on 2026-11-06 on Docker Desktop
   the image the provider author's most recent live tests ran on (26.04 gated
   with provider v0.2.5, 24.04 last gated with v0.2.3).
 - The provider's upstream end-to-end tests ran on amd64 Linux; arm64 and
-  Docker Desktop were untested upstream. Here, the provider binary, config
-  loading, `extra_specs` validation and the runner image (`sudo`, Docker CLI,
-  runner binary) were verified on arm64; the first job is an operator step
+  Docker Desktop were untested upstream. Here, a repository-level scale set
+  ran a real job on an arm64 Mac on 2026-11-07 (checkout, Node 22, `sudo`,
+  Postgres `services:` container inside the DinD sidecar). The org-level
+  round with the GitHub App is the operator's step
   ([docs/first-run.md](docs/first-run.md)).
 
 ### Upgrading
@@ -192,7 +218,10 @@ Notes on these versions, verified here on 2026-11-06 on Docker Desktop
 - GARM or provider: bump the tag in `garm/Dockerfile`, read both changelogs
   (when GARM ships the #878 fix, switch `interface_version` to `v0.1.1`), then
   `docker compose up -d --build`.
-- Runner or DinD image: `scripts/init.sh --repin && docker compose restart garm`.
+- GitHub Actions runner (do this whenever `scripts/check-runner-version.sh`
+  complains, at least monthly): `scripts/build-runner-image.sh && docker compose restart garm`.
+- Runner base or DinD image: `scripts/init.sh --repin && docker compose restart garm`
+  (rebuilds the runner image on the current base and re-resolves the DinD digest).
   Use `RUNNER_IMAGE_SOURCE=ghcr.io/tzuh-hsu/garm-runner-noble:vX.Y.Z` to pin a
   specific runner image release, or `garm-runner-resolute` for Ubuntu 26.04
   (see the Versions notes above).

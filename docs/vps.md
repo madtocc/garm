@@ -52,7 +52,7 @@ then `sudo systemctl restart docker`.
 
 ```sh
 git clone <this repository> ~/ci-cd && cd ~/ci-cd
-scripts/init.sh                       # config files, secrets, pinned image digests
+scripts/init.sh                       # config files, secrets, builds the runner image (~1 min)
 $EDITOR .env                          # GitHub App or PAT, org or repo (docs/github-app.md)
 # copy the App's private key to secrets/github-app.pem (scp from your laptop)
 docker compose up -d --build
@@ -122,9 +122,31 @@ notices everything already exists and only re-attaches the CLI profile).
   `docker compose up -d --build`. Read both projects' release notes first; the
   provider's `interface_version` note in `garm/config.toml.example` explains
   why `v0.1.0` is pinned on GARM v0.2.1.
-- **Runner / DinD images**: `scripts/init.sh --repin` resolves fresh digests,
-  then `docker compose restart garm`. Running jobs are unaffected; the next
-  runner uses the new image.
+- **GitHub Actions runner**: GitHub stops dispatching jobs to runners more
+  than 30 days behind the latest release. Rebuild whenever
+  `scripts/check-runner-version.sh` reports a newer release:
+
+  ```sh
+  scripts/build-runner-image.sh && docker compose restart garm
+  ```
+
+  Running jobs are unaffected; the next runner uses the new image. A weekly
+  cron entry that mails you when the runner falls behind (exit code 1):
+
+  ```cron
+  # m h dom mon dow   command
+  0 7 * * 1  cd /home/<user>/ci-cd && ./scripts/check-runner-version.sh >/dev/null || ./scripts/check-runner-version.sh 2>&1
+  ```
+
+  or let it rebuild on its own:
+
+  ```cron
+  0 7 * * 1  cd /home/<user>/ci-cd && (./scripts/check-runner-version.sh >/dev/null || (./scripts/build-runner-image.sh >/dev/null && docker compose restart garm)) 2>&1 | logger -t garm-runner
+  ```
+
+- **Runner base / DinD images**: `scripts/init.sh --repin` rebuilds the runner
+  image on the current provider base and resolves a fresh DinD digest, then
+  `docker compose restart garm`.
 - **Host**: unattended-upgrades for the OS is fine. Docker Engine upgrades
   restart the daemon, which kills running jobs; do them at a quiet moment.
 

@@ -81,6 +81,25 @@ Target it with `runs-on: pellar-linux-nodocker`. Any `docker` call in such a
 job fails immediately. Jobs with `services:` or `container:` need the DinD
 scale set.
 
+## `allow_unpinned_runner_image`
+
+The provider normally refuses a `runner_image` that is not pinned by digest,
+so that a registry tag moving under you cannot change what runs your jobs. Our
+runner image is built locally by `scripts/build-runner-image.sh` and exists
+only in this host's image store, so it has no registry digest, and the flag is
+set for it. The pin did not disappear, it moved: `runner/Dockerfile` builds
+`FROM` the provider image resolved to its index digest at build time, and the
+actions/runner tarball is checked against the SHA-256 published in GitHub's
+release notes before it is unpacked. Nothing else can change the local tag
+except someone with access to the Docker socket, who already owns the host.
+
+Setting the flag for a **registry** tag would be a different matter: the image
+would then be whatever the registry serves for that tag at pull time, with no
+check on this side. Never do that. If the provider ships an image with a
+current runner, go back to `runner_image = "ghcr.io/...@sha256:<digest>"` and
+drop the flag (the comment in `garm/garm-provider-docker.toml.example` shows
+how).
+
 ## Shared caches
 
 `allow_org_shared = true` in the provider config lets every repository of the

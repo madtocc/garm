@@ -1,8 +1,12 @@
 # First live run: operator checklist
 
-Everything in this repository was verified offline. The first run against
-GitHub is yours. Do it in two rounds: a private scratch repository with a PAT
-first, then the organisation with the GitHub App.
+Round 1 below was run live on 2026-11-07 on an arm64 Mac (Docker Desktop):
+bootstrap, scale-set registration, job pickup, JIT runner creation, the DinD
+sidecar and the per-job network all worked, and a job with checkout, Node 22,
+`sudo` and a Postgres `services:` container passed. That run is also what
+found the runner-version enforcement issue that `runner/Dockerfile` fixes.
+Round 2, the organisation with the GitHub App, remains the operator's step.
+Repeat round 1 on a new host before round 2; it takes 15 minutes.
 
 ## Round 1: scratch repository with a PAT (15 minutes)
 
@@ -20,8 +24,9 @@ first, then the organisation with the GitHub App.
    scripts/bootstrap.sh
    ```
 
-   Expected: the summary lists credentials `github (pat)`, the repository and
-   scale set `pellar-linux` with `arm64`. In the repository under **Settings >
+   Expected: `init.sh` builds `garm-runner-noble:<runner version>` (about a
+   minute), and the `bootstrap.sh` summary lists credentials `github (pat)`,
+   the repository and scale set `pellar-linux` with `arm64`. In the repository under **Settings >
    Actions > Runners** the scale set `pellar-linux` is now listed (with zero
    runners, since `GARM_MIN_IDLE_RUNNERS=0`).
 4. In the repository, add the Actions variable `CI_RUNNER=pellar-linux`
@@ -40,7 +45,10 @@ first, then the organisation with the GitHub App.
    Expected within about a minute of the job being queued:
    - `status.sh` shows one runner going `pending` -> `installing` -> `idle` ->
      `active` (the `idle` step is reported by the provider; without it the job
-     would not start on GARM v0.2.1).
+     would not start on GARM v0.2.1). Live, the job was dispatched about 50 s
+     after the runner was created. A runner that stays `idle` while the job
+     stays queued means an outdated runner version: see the README's
+     troubleshooting section and `scripts/check-runner-version.sh`.
    - `docker ps` shows two containers for the instance: the runner
      (`garm.docker/role=runner`) and the DinD sidecar (`role=dind`), plus the
      Postgres service container and the buildx builder once those steps run.
