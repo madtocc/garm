@@ -1,5 +1,7 @@
 # ci-cd: self-hosted GitHub Actions runners in Docker
 
+**Start here:** [docs/setup.md](docs/setup.md) is the one-page setup guide for a laptop or a VPS.
+
 Ephemeral, self-hosted GitHub Actions runners for the org's private
 repositories, packaged so one `docker compose up` works on a laptop (Docker
 Desktop, Apple silicon) and on a Linux VPS (x86_64). [GARM](https://github.com/cloudbase/garm)
