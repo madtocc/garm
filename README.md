@@ -105,7 +105,11 @@ laptop without emulation.
 
 Docker Desktop's default VM (8 CPU, ~8 GiB) runs `GARM_MAX_RUNNERS=2`
 comfortably alongside normal work; raise the VM memory before raising
-`GARM_MAX_RUNNERS`. Hard caps per container can be set in
+`GARM_MAX_RUNNERS`. Disk matters as much: every job keeps its images in the
+sidecar's own volume (about 0.5 GB for a job with Postgres and a small image
+build; real builds need more), and the Docker disk is shared with everything
+else you run. Keep at least 10 GB free; `scripts/status.sh` warns below that.
+Hard caps per container can be set in
 `garm/garm-provider-docker.toml` (`[resources]`). Each job also takes one
 subnet from Docker's address pool.
 
@@ -141,6 +145,14 @@ All scripts are bash, run on macOS and Linux, need `docker` and `jq`.
   `scripts/check-runner-version.sh` tells you; the fix is
   `scripts/build-runner-image.sh && docker compose restart garm`. Seen live on
   2026-11-07 with runner 2.336.0 from the provider's image.
+- **Job fails midway, annotation says `No space left on device`.** The Docker
+  disk is full, so the runner could not even write its own diagnostic log and
+  GitHub marks the job failed with no log. Seen live on 2026-11-07 with the
+  Docker Desktop disk at 99% (59 GB, 0.6 GB free) while two jobs ran in
+  parallel; the job on the runner that hit the limit was lost, its twin
+  survived. `scripts/status.sh` shows the free space; `docker system df`
+  shows where it went. Free it, or raise the disk image size in Docker
+  Desktop, before raising `GARM_MAX_RUNNERS`.
 - **GARM logs `new job assigned` but creates no runner.** Seen once right after
   re-enabling the scale set; GitHub re-assigned the job a few minutes later.
   This is [cloudbase/garm#944](https://github.com/cloudbase/garm/issues/944)

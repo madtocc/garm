@@ -11,6 +11,28 @@ cd "${REPO_ROOT}"
 
 state="$(garm_container_state)"
 echo "garm container: ${state:-not created}"
+
+echo; echo "## docker disk (where images, volumes and job workspaces live)"
+runner_image="$(sed -n 's/^runner_image *= *"\(.*\)"/\1/p' garm/garm-provider-docker.toml 2>/dev/null | head -1 || true)"
+disk_line=""
+if [[ -n "${runner_image}" ]]; then
+  # "/" inside any container is the disk Docker stores everything on (the
+  # Docker Desktop VM disk on macOS), so this measures the right thing on both.
+  disk_line="$(docker run --rm --pull=never --entrypoint df "${runner_image}" -Pk / 2>/dev/null | tail -1 || true)"
+fi
+if [[ -z "${disk_line}" ]]; then
+  echo "(not measured: runner image ${runner_image:-unset} is not present locally)"
+else
+  read -r _ total_k _ avail_k use_pct _ <<<"${disk_line}"
+  printf 'free %s GB of %s GB (%s used)\n' \
+    "$(awk -v k="${avail_k}" 'BEGIN{printf "%.1f", k/1048576}')" \
+    "$(awk -v k="${total_k}" 'BEGIN{printf "%.0f", k/1048576}')" "${use_pct}"
+  if (( avail_k < 10 * 1048576 )); then
+    echo "WARNING: under 10 GB free. Jobs fail with 'No space left on device' and GitHub marks them failed."
+    echo "         Free space ('docker system df' shows where it went; 'docker builder prune' is the safe first step),"
+    echo "         or raise Docker Desktop > Settings > Resources > Disk image size."
+  fi
+fi
 [[ "${state}" == running* ]] || exit 0
 if ! garm_cli controller show >/dev/null 2>&1; then
   echo "garm-cli is not logged in; run scripts/bootstrap.sh"

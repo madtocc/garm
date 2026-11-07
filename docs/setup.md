@@ -130,6 +130,9 @@ The GARM web UI is at http://127.0.0.1:9997/ui/ (user and password in `.env`).
   while jobs queue forever. `scripts/check-runner-version.sh` exits non-zero
   when that is near; fix with `scripts/build-runner-image.sh && docker compose
   restart garm`. **VPS:** add the cron line from [vps.md](vps.md).
+- **Disk, monthly.** Docker's disk is shared with everything else you run, and
+  a full disk kills jobs midway. `scripts/status.sh` prints the free space and
+  warns below 10 GB.
 - **Reboots.** The stack has `restart: unless-stopped`; runners that were
   mid-job are cleaned up by the provider within minutes and the job must be
   re-run.
@@ -148,6 +151,7 @@ The GARM web UI is at http://127.0.0.1:9997/ui/ (user and password in `.env`).
 | Job queued, GARM logs `new job assigned` but no runner appears | Credential lacks *Self-hosted runners: Read & write* / App not installed on the org; or GARM v0.2.1 issue 944 (re-run the job). `scripts/garm-cli debug-log` shows GARM's log. |
 | `bootstrap.sh` times out waiting for health | TOML error in `garm/*.toml`: `docker compose logs garm`. |
 | `services:` or `container:` job fails with "Container feature is not supported when runner is already running inside container" | Host is cgroup v1; switch to cgroup v2 ([vps.md](vps.md)). |
+| Job dies midway, annotation `No space left on device` | Docker's disk is full. `scripts/status.sh` shows free space, `docker system df` shows where it went; free it or raise Docker Desktop's disk image size. |
 | Runner stuck `pending`/`installing` | Image pull or GitHub unreachable from the container; `scripts/garm-cli runner show <name>`; force-remove with `scripts/garm-cli runner delete --force-remove-runner <name>`. |
 
 More in the README's troubleshooting section and in [workflows.md](workflows.md)
