@@ -6,13 +6,29 @@
 # The host daemon, mounted into the GARM container by docker-compose.yml.
 docker_host = "unix:///var/run/docker.sock"
 
-# Ubuntu 24.04 runner image. GitHub moves `ubuntu-latest` to 26.04 in a rollout
-# from 2026-10-19 to 2026-11-19 (github.blog changelog 2026-09-17); 24.04 stays
-# the default here for parity with what the org's workflows ran on so far. For
-# 26.04: RUNNER_IMAGE_SOURCE=ghcr.io/tzuh-hsu/garm-runner-resolute:v0.2.8 scripts/init.sh --repin
-# Must be digest-pinned: name@sha256:<64 hex>. Pinned from the tag that matches
-# the provider version. Resolved tag: __RUNNER_IMAGE_TAG__
+# Runner image: the provider's Ubuntu 24.04 image with a current GitHub Actions
+# runner, built locally by scripts/build-runner-image.sh (runner/Dockerfile).
+# GitHub stops dispatching jobs to runners more than 30 days behind the latest
+# release, and the provider's published images lag behind it; run
+# scripts/check-runner-version.sh weekly and rebuild with
+# scripts/build-runner-image.sh && docker compose restart garm.
+# GitHub moves `ubuntu-latest` to 26.04 in a rollout from 2026-10-19 to
+# 2026-11-19 (github.blog changelog 2026-09-17); 24.04 stays the default here
+# for parity with what the org's workflows ran on so far. For 26.04 set
+# RUNNER_IMAGE_SOURCE=ghcr.io/tzuh-hsu/garm-runner-resolute:v0.2.8 for init.sh --repin.
+# __RUNNER_IMAGE_TAG__
 runner_image = "__RUNNER_IMAGE__"
+
+# A locally built image has no registry digest to pin, so the provider's
+# digest requirement is switched off for runner_image only. The supply-chain
+# pin moved into runner/Dockerfile: the base image is pinned by digest at build
+# time and the runner tarball is checked against the SHA-256 from GitHub's
+# release notes. For a registry tag this flag would mean trusting whatever the
+# tag points to today; never set it for one. To return to a registry image
+# pinned by digest once the provider ships a current runner: set runner_image
+# to "ghcr.io/tzuh-hsu/garm-runner-noble@sha256:<index digest>" (resolve with
+# `docker buildx imagetools inspect <tag>`) and remove this line.
+allow_unpinned_runner_image = true
 
 # Default DinD mode for scale sets that do not say otherwise. Kept at "none";
 # the scale set created by scripts/bootstrap.sh opts in through its

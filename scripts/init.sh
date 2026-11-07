@@ -3,30 +3,32 @@
 #   - garm/config.toml and garm/garm-provider-docker.toml from their .example
 #     files, with a fresh 32-char DB passphrase and JWT secret
 #   - .env from .env.example (plus a random admin password)
-#   - runner and DinD images pinned by their multi-arch index digest
+#   - the local runner image (scripts/build-runner-image.sh, current GitHub
+#     Actions runner on the provider's image) and the DinD image pinned by digest
 #
 #   scripts/init.sh          # create what is missing, keep what exists
-#   scripts/init.sh --repin  # re-resolve the image digests (upgrades)
+#   scripts/init.sh --repin  # rebuild the runner image, re-resolve the DinD digest
+#
+# Env: RUNNER_IMAGE_SOURCE (provider base image tag), RUNNER_VERSION (X.Y.Z,
+# default latest release), DIND_IMAGE_SOURCE (default docker:dind).
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
-# Tags the digests are resolved from. The runner tag tracks the provider
-# version baked into garm/Dockerfile; docker:dind is what the provider author
-# pins in their own gate. Override per run, e.g. DIND_IMAGE_SOURCE=docker:28-dind.
-RUNNER_IMAGE_SOURCE="${RUNNER_IMAGE_SOURCE:-ghcr.io/tzuh-hsu/garm-runner-noble:v0.2.8}"
 DIND_IMAGE_SOURCE="${DIND_IMAGE_SOURCE:-docker:dind}"
 
 repin=false
 case "${1:-}" in
   "") ;;
   --repin) repin=true ;;
-  -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
   *) die "unknown argument: $1 (try --repin)" ;;
 esac
 
 need docker
 need openssl
+need curl
+need jq
 docker buildx version >/dev/null 2>&1 || die "docker buildx is required to resolve image digests"
 
 cd "${REPO_ROOT}"
@@ -70,53 +72,48 @@ fi
 mkdir -p secrets
 chmod 700 secrets
 
-# --- image digests -------------------------------------------------------------
-# Index (manifest-list) digest, so one pin serves amd64 and arm64 hosts.
-index_digest() {
-  local ref="$1" digest
-  # The first "digest" in the JSON is the index's own (it precedes "manifests").
-  digest="$(docker buildx imagetools inspect "${ref}" --format '{{json .Manifest}}' 2>/dev/null \
-    | grep -m1 -oE '"digest": *"sha256:[0-9a-f]{64}"' | grep -oE 'sha256:[0-9a-f]{64}')" \
-    || die "could not resolve ${ref}; is the registry reachable?"
-  [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "unexpected digest for ${ref}: ${digest}"
-  printf '%s' "${digest}"
-}
-
-repo_of() { printf '%s' "${1%%@*}" | sed 's/:[^/]*$//'; }   # strip tag, keep registry/path
-
+# --- images -------------------------------------------------------------------------
 provider_cfg=garm/garm-provider-docker.toml
 if [[ -f "${provider_cfg}" && "${repin}" == false ]]; then
-  log "${provider_cfg} exists, keeping it (use --repin to refresh digests)"
+  log "${provider_cfg} exists, keeping it (use --repin to rebuild the runner image and refresh the DinD digest)"
 else
-  log "resolving ${RUNNER_IMAGE_SOURCE}"
-  runner_digest="$(index_digest "${RUNNER_IMAGE_SOURCE}")"
+  build_args=()
+  [[ -n "${RUNNER_VERSION:-}" ]] && build_args=(--runner-version "${RUNNER_VERSION}")
+  log "building the runner image (scripts/build-runner-image.sh${build_args[*]:+ ${build_args[*]}})"
+  # ${arr[@]+"${arr[@]}"}: an empty array is "unbound" for bash 3.2 (macOS) under set -u.
+  runner_image="$("${REPO_ROOT}/scripts/build-runner-image.sh" ${build_args[@]+"${build_args[@]}"})"
+  [[ -n "${runner_image}" ]] || die "build-runner-image.sh produced no image name"
   log "resolving ${DIND_IMAGE_SOURCE}"
-  dind_digest="$(index_digest "${DIND_IMAGE_SOURCE}")"
-  runner_pinned="$(repo_of "${RUNNER_IMAGE_SOURCE}")@${runner_digest}"
-  dind_pinned="$(repo_of "${DIND_IMAGE_SOURCE}")@${dind_digest}"
+  dind_pinned="$(repo_of "${DIND_IMAGE_SOURCE}")@$(index_digest "${DIND_IMAGE_SOURCE}")"
+  runner_note="Built $(date +%Y-%m-%d) from ${RUNNER_BASE_IMAGE} with actions/runner ${runner_image##*:}"
+  dind_tag_note="${DIND_IMAGE_SOURCE} ($(date +%Y-%m-%d))"
+  dind_note="Resolved tag: ${dind_tag_note}"
 
   if [[ -f "${provider_cfg}" ]]; then
-    # --repin on an existing (possibly hand-edited) file: swap only the two image lines.
+    # --repin on an existing (possibly hand-edited) file: swap only the image lines.
     tmp="$(mktemp "${provider_cfg}.XXXXXX")"
-    awk -v r="${runner_pinned}" -v d="${dind_pinned}" -v rt="${RUNNER_IMAGE_SOURCE}" -v dt="${DIND_IMAGE_SOURCE}" -v today="$(date +%Y-%m-%d)" '
+    awk -v r="${runner_image}" -v d="${dind_pinned}" -v rn="${runner_note}" -v dn="${dind_note}" '
       /^runner_image[[:space:]]*=/ { print "runner_image = \"" r "\""; next }
       /^dind_image[[:space:]]*=/   { print "dind_image = \"" d "\""; next }
-      /Resolved tag: / && /runner/ { sub(/Resolved tag: .*/, "Resolved tag: " rt " (" today ")") }
-      /Resolved tag: / && /sidecar/ { sub(/Resolved tag: .*/, "Resolved tag: " dt " (" today ")") }
+      /^# (Built [0-9-]+ from|Resolved tag: ghcr)/ { print "# " rn; next }
+      /Resolved tag: / && /sidecar/ { sub(/Resolved tag: .*/, dn) }
       { print }' "${provider_cfg}" > "${tmp}"
     mv "${tmp}" "${provider_cfg}"
+    grep -q '^allow_unpinned_runner_image[[:space:]]*=[[:space:]]*true' "${provider_cfg}" \
+      || warn "${provider_cfg} lacks 'allow_unpinned_runner_image = true'; the local image needs it (see the .example file)"
     log "re-pinned images in ${provider_cfg}"
   else
     cp garm/garm-provider-docker.toml.example "${provider_cfg}"
-    replace_in_file "${provider_cfg}" "__RUNNER_IMAGE__" "${runner_pinned}"
+    replace_in_file "${provider_cfg}" "__RUNNER_IMAGE__" "${runner_image}"
     replace_in_file "${provider_cfg}" "__DIND_IMAGE__" "${dind_pinned}"
-    replace_in_file "${provider_cfg}" "__RUNNER_IMAGE_TAG__" "${RUNNER_IMAGE_SOURCE} ($(date +%Y-%m-%d))"
-    replace_in_file "${provider_cfg}" "__DIND_IMAGE_TAG__" "${DIND_IMAGE_SOURCE} ($(date +%Y-%m-%d))"
+    replace_in_file "${provider_cfg}" "__RUNNER_IMAGE_TAG__" "${runner_note}"
+    replace_in_file "${provider_cfg}" "__DIND_IMAGE_TAG__" "${dind_tag_note}"
+    chmod 600 "${provider_cfg}"
     log "wrote ${provider_cfg}"
   fi
-  printf '    runner_image = %s\n    dind_image   = %s\n' "${runner_pinned}" "${dind_pinned}"
+  printf '    runner_image = %s (local build, see runner/Dockerfile)\n    dind_image   = %s\n' "${runner_image}" "${dind_pinned}"
   if [[ "${repin}" == true ]] && docker inspect garm >/dev/null 2>&1; then
-    log "garm is running; the new pins apply after: docker compose restart garm"
+    log "garm is running; the new images apply after: docker compose restart garm"
   fi
 fi
 
